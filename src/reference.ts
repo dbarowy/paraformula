@@ -2,9 +2,9 @@ import { AST } from './ast';
 import { Primitives as P, CharUtil as CU } from 'parsecco';
 import { Primitives as PP } from './primitives';
 import { Address as PA } from './address';
-import { ReservedWords as RW } from './reserved_words';
+import { ReservedWords as PRW } from './reserved_words';
 
-export module Reference {
+export namespace Reference {
   /**
    * Parses a quoted worksheet name.
    */
@@ -220,21 +220,20 @@ export module Reference {
     P.choice(P.str('TRUE'))(P.str('FALSE'))
   )(b => new AST.Boolean(b.toString().toLowerCase() === 'true'));
 
-  /**
-   * Parses any data.
-   * @param R A Range parser.
-   */
-  export function data(R: P.IParser<AST.Range>) {
-    return P.choices<AST.Expression>(
-      rangeReference(R),
-      addressReference,
-      booleanLiteral,
-      constant,
-      // before continuing, ensure that no reserved words
-      // are present; the reservedWord parser is a lookahead parser
-      // that succeeds, consuming no input, when no reserved words
-      // are present at the start of the input stream
-      P.right<undefined, AST.Expression>(RW.reservedWord)(P.choices(stringLiteral, namedReference))
-    );
+  export function createDataParser(
+    reservedWordParser: PRW.ReservedWordReturn['parser']
+  ): (R: P.IParser<AST.Range>) => P.IParser<AST.Expression> {
+    return (R: P.IParser<AST.Range>) =>
+      P.choices<AST.Expression>(
+        rangeReference(R),
+        addressReference,
+        booleanLiteral,
+        constant,
+        // before continuing, ensure that no reserved words
+        // are present; the reservedWord parser is a lookahead parser
+        // that succeeds, consuming no input, when no reserved words
+        // are present at the start of the input stream
+        P.right<undefined, AST.Expression>(reservedWordParser)(P.choices(stringLiteral, namedReference))
+      );
   }
 }

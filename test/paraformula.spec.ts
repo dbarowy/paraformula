@@ -13,6 +13,12 @@ import 'mocha';
 // instruct mocha to look for generator tests
 require('mocha-generators').install();
 
+const rwConfig = PRW.createReservedWordConfigWithDefaults({});
+
+const { parser: defaultRwParser } = PRW.createReservedWordParser(rwConfig);
+const defaultDataParser = PRF.createDataParser(defaultRwParser);
+const { binOp, fApply } = PE.createExpressionParser({ reservedWords: rwConfig });
+
 describe('Z', () => {
   it('should consume an integer with a leading plus sign', function* () {
     const input = new CU.CharStream('+645');
@@ -911,24 +917,10 @@ describe('booleanLiteral', () => {
   });
 });
 
-describe('varArgsFunctionName', () => {
-  it('should succeed on SUM', function* () {
-    const input = new CU.CharStream('SUM');
-    const output = yield* PRW.varArgsFunctionName(input);
-    switch (output.tag) {
-      case 'success':
-        expect(output.result.toString()).to.equal('SUM');
-        break;
-      case 'failure':
-        assert.fail();
-    }
-  });
-});
-
 describe('reservedWord', () => {
   it('should fail if it encounters a reserved word', function* () {
     const input = new CU.CharStream('SUM');
-    const output = yield* PRW.reservedWord(input);
+    const output = yield* defaultRwParser(input);
     switch (output.tag) {
       case 'success':
         assert.fail();
@@ -941,7 +933,8 @@ describe('reservedWord', () => {
 describe('data', () => {
   it('should parse any reference to numeric data', function* () {
     const input = new CU.CharStream('3');
-    const output = yield* PRF.data(PR.rangeAny)(input);
+    const dataParser = PRF.createDataParser(defaultRwParser);
+    const output = yield* dataParser(PR.rangeAny)(input);
     const expected = new AST.Number(3);
     switch (output.tag) {
       case 'success':
@@ -954,7 +947,7 @@ describe('data', () => {
 
   it('should parse any named reference', function* () {
     const input = new CU.CharStream('Joe');
-    const output = yield* PRF.data(PR.rangeAny)(input);
+    const output = yield* defaultDataParser(PR.rangeAny)(input);
     const expected = new AST.ReferenceNamed('Joe');
     switch (output.tag) {
       case 'success':
@@ -967,7 +960,7 @@ describe('data', () => {
 
   it('should parse any string literal', function* () {
     const input = new CU.CharStream('"Joe Biden"');
-    const output = yield* PRF.data(PR.rangeAny)(input);
+    const output = yield* defaultDataParser(PR.rangeAny)(input);
     const expected = new AST.StringLiteral('Joe Biden');
     switch (output.tag) {
       case 'success':
@@ -980,7 +973,7 @@ describe('data', () => {
 
   it('should parse any boolean', function* () {
     const input = new CU.CharStream('FALSE');
-    const output = yield* PRF.data(PR.rangeAny)(input);
+    const output = yield* defaultDataParser(PR.rangeAny)(input);
     const expected = new AST.Boolean(false);
     switch (output.tag) {
       case 'success':
@@ -993,7 +986,7 @@ describe('data', () => {
 
   it('should fail if it encounters a reserved word', function* () {
     const input = new CU.CharStream('SUMPRODUCT');
-    const output = yield* PRF.data(PR.rangeAny)(input);
+    const output = yield* defaultDataParser(PR.rangeAny)(input);
     switch (output.tag) {
       case 'success':
         assert.fail();
@@ -1006,7 +999,7 @@ describe('data', () => {
 describe('fApply', () => {
   it('should parse an at-least-arity-two function application like COUNTIFS()', function* () {
     const input = new CU.CharStream('COUNTIFS(A1:A1,"red",B2:B2,"tx")');
-    const output = yield* PE.fApply(PR.rangeAny)(input);
+    const output = yield* fApply(PR.rangeAny)(input);
     const expected = new AST.FunctionApplication(
       'COUNTIFS',
       [
@@ -1044,7 +1037,7 @@ describe('fApply', () => {
 
   it('should parse a more-than-zero-arity function application like CEILING()', function* () {
     const input = new CU.CharStream('CEILING(A1,5)');
-    const output = yield* PE.fApply(PR.rangeAny)(input);
+    const output = yield* fApply(PR.rangeAny)(input);
     const expected = new AST.FunctionApplication(
       'CEILING',
       [
@@ -1067,7 +1060,7 @@ describe('fApply', () => {
 
   it('should parse a zero-arity function application like RAND()', function* () {
     const input = new CU.CharStream('RAND()');
-    const output = yield* PE.fApply(PR.rangeAny)(input);
+    const output = yield* fApply(PR.rangeAny)(input);
     const expected = new AST.FunctionApplication('RAND', [], new AST.FixedArity(0));
     switch (output.tag) {
       case 'success':
@@ -1080,7 +1073,7 @@ describe('fApply', () => {
 
   it('should parse a varargs function application like SUM()', function* () {
     const input = new CU.CharStream('SUM(A1,B2:B77,5)');
-    const output = yield* PE.fApply(PR.rangeAny)(input);
+    const output = yield* fApply(PR.rangeAny)(input);
     const expected = new AST.FunctionApplication(
       'SUM',
       [
@@ -1099,7 +1092,7 @@ describe('fApply', () => {
         ),
         new AST.Number(5),
       ],
-      AST.VarArgsArityInst
+      new AST.LowBoundArity(1)
     );
     switch (output.tag) {
       case 'success':
@@ -1114,7 +1107,7 @@ describe('fApply', () => {
 describe('binOp', () => {
   it('should parse an addition expression like A1 + B2', function* () {
     const input = new CU.CharStream('A1 + B2');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr(
       '+',
       new AST.ReferenceAddress(PP.EnvStub, new AST.Address(1, 1, AST.RelativeAddress, AST.RelativeAddress, PP.EnvStub)),
@@ -1131,7 +1124,7 @@ describe('binOp', () => {
 
   it('should correctly deal with precedence in an expresion like A1 * B2 + C3', function* () {
     const input = new CU.CharStream('A1 * B2 + C3');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr(
       '+',
       new AST.BinOpExpr(
@@ -1158,7 +1151,7 @@ describe('binOp', () => {
 
   it('should parse a subtraction expression like A1 - B2', function* () {
     const input = new CU.CharStream('A1 - B2');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr(
       '-',
       new AST.ReferenceAddress(PP.EnvStub, new AST.Address(1, 1, AST.RelativeAddress, AST.RelativeAddress, PP.EnvStub)),
@@ -1175,7 +1168,7 @@ describe('binOp', () => {
 
   it('should parse a division expression like A1 / B2', function* () {
     const input = new CU.CharStream('A1 / B2');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr(
       '/',
       new AST.ReferenceAddress(PP.EnvStub, new AST.Address(1, 1, AST.RelativeAddress, AST.RelativeAddress, PP.EnvStub)),
@@ -1192,7 +1185,7 @@ describe('binOp', () => {
 
   it('should handle left-associativity in A1 - B2 + C3', function* () {
     const input = new CU.CharStream('A1 - B2 + C3');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr(
       '+',
       new AST.BinOpExpr(
@@ -1219,7 +1212,7 @@ describe('binOp', () => {
 
   it('should handle left-associativity in A1 / B2 * C3', function* () {
     const input = new CU.CharStream('A1 / B2 * C3');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr(
       '*',
       new AST.BinOpExpr(
@@ -1246,7 +1239,7 @@ describe('binOp', () => {
 
   it('should parse unary expressions', function* () {
     const input = new CU.CharStream('-R23C45');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.UnaryOpExpr(
       '-',
       new AST.ReferenceAddress(
@@ -1265,7 +1258,7 @@ describe('binOp', () => {
 
   it('should parse a concatenation expression like "foo"&"bar"', function* () {
     const input = new CU.CharStream('"foo"&"bar"');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr('&', new AST.StringLiteral('foo'), new AST.StringLiteral('bar'));
     switch (output.tag) {
       case 'success':
@@ -1278,7 +1271,7 @@ describe('binOp', () => {
 
   it('should parse a comparison expression like "foo"<>"bar"', function* () {
     const input = new CU.CharStream('"foo"<>"bar"');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr('<>', new AST.StringLiteral('foo'), new AST.StringLiteral('bar'));
     switch (output.tag) {
       case 'success':
@@ -1291,7 +1284,7 @@ describe('binOp', () => {
 
   it('should parse a comparison expression like 1=2', function* () {
     const input = new CU.CharStream('1=2');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr('=', new AST.Number(1), new AST.Number(2));
     switch (output.tag) {
       case 'success':
@@ -1304,7 +1297,7 @@ describe('binOp', () => {
 
   it('should parse a comparison expression like A1>2', function* () {
     const input = new CU.CharStream('A1>2');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr(
       '>',
       new AST.ReferenceAddress(PP.EnvStub, new AST.Address(1, 1, AST.RelativeAddress, AST.RelativeAddress, PP.EnvStub)),
@@ -1321,7 +1314,7 @@ describe('binOp', () => {
 
   it('should parse an exponentiation expression like A1^2', function* () {
     const input = new CU.CharStream('A1^2');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr(
       '^',
       new AST.ReferenceAddress(PP.EnvStub, new AST.Address(1, 1, AST.RelativeAddress, AST.RelativeAddress, PP.EnvStub)),
@@ -1338,7 +1331,7 @@ describe('binOp', () => {
 
   it('should correctly parse exponentiation as right-associative as in A1^(1-2)^B2', function* () {
     const input = new CU.CharStream('A1^(1-2)^B2');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.BinOpExpr(
       '^',
       new AST.ReferenceAddress(PP.EnvStub, new AST.Address(1, 1, AST.RelativeAddress, AST.RelativeAddress, PP.EnvStub)),
@@ -1362,7 +1355,7 @@ describe('binOp', () => {
 
   it('should parse a percentage expression like 2%', function* () {
     const input = new CU.CharStream('2%');
-    const output = yield* PE.binOp(PR.rangeAny)(input);
+    const output = yield* binOp(PR.rangeAny)(input);
     const expected = new AST.UnaryOpExpr('%', new AST.Number(2));
     switch (output.tag) {
       case 'success':
@@ -1396,7 +1389,7 @@ describe('parse', () => {
         ),
         new AST.Number(5),
       ],
-      AST.VarArgsArityInst
+      new AST.LowBoundArity(1)
     );
     expect(output).to.eql(expected);
   });
@@ -1444,7 +1437,7 @@ describe('yieldableParse', () => {
         ),
         new AST.Number(5),
       ],
-      AST.VarArgsArityInst
+      new AST.LowBoundArity(1)
     );
     expect(output).to.eql(expected);
   });
